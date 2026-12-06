@@ -3,8 +3,6 @@
 **Find duplicate and similar pictures, compare them side by side, and sort them out safely.**
 Windows desktop program written in plain Python — **no external packages**, no network access, no telemetry.
 
-🇭🇺 [Magyar leírás](README.hu.md)
-
 ## Features
 
 - **Four kinds of matches**
