@@ -1,0 +1,14 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+
+# Build output (Build.bat)
+build/
+dist/
+*.spec
+
+# Local settings / cache written next to the program
+valogato_beallitasok.json
+signatures.db
