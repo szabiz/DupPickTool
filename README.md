@@ -27,7 +27,7 @@ Windows desktop program written in plain Python — **no external packages**, no
 ## Requirements
 
 - **Windows 10 / 11** (uses the built-in GDI+, WIC and Recycle Bin; other systems are not supported).
-- To run from source or to build: **Python 3.9+** with Tcl/Tk (the python.org installer includes it). Developed with 3.12.
+- To run from source or to build: **Python 3.9+** with Tcl/Tk (the python.org installer includes it). Developed with 3.14.
 
 ### WebP pictures
 
