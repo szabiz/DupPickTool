@@ -99,3 +99,11 @@ to be distributed under any license).
 ## License
 
 [MIT](LICENSE) — © 2026 szabiz
+
+### Screenshots
+
+![](DupPickTool_1.jpg)
+
+![](DupPickTool_2.jpg)
+
+![](DupPickTool_3.jpg)
