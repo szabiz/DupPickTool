@@ -13,7 +13,8 @@ Változások:
     (a kép rövidebb oldala adja a négyzet oldalát, a hosszabb oldalból középről vág);
   • a "Hézag" csúszka a képek alatt/fölött is egyformán dolgozik;
   • a "Képek / Kijelölve" számláló a jobb alsó sarokban, egymás mellett jelenik meg;
-  • a két csúszka (Képméret, Hézag) egyforma, egymás alatt, párhuzamosan áll;
+  • a két csúszka (Képméret, Hézag) egyforma, jobb szélen, a bal oldali két gombsorral egy-egy sorban áll;
+  • a "Lista ürítése" mellett lenyíló menü adja a képek sorrendjét (név, méret, adatméret; oda-vissza);
   • a beállítások (képméret, hézag, kapcsolók, mappák, ablakméret) megmaradnak a következő indításig:
     %APPDATA%\\KepOsszehasonlito\\valogato_beallitasok.json (ugyanabban a mappában, ahol a főprogram is tárol).
 """
@@ -49,6 +50,15 @@ TEXT = {   # kulcs: (angol, magyar); ami itt nincs, azt a főprogram szótáráb
     "import_folder": ("Load folder…", "Mappa betöltése…"),
     "import_marked": ("Import duplicates", "Duplák átvétele"),
     "size": ("Picture size:", "Képméret:"),
+    "order": ("Order:", "Sorrend:"),
+    "name_asc": ("Name (A → Z)", "Név (A → Z)"),
+    "name_desc": ("Name (Z → A)", "Név (Z → A)"),
+    "dims_asc": ("Dimensions: smaller first", "Méret: kisebb elöl"),
+    "dims_desc": ("Dimensions: larger first", "Méret: nagyobb elöl"),
+    "bytes_asc": ("File size: smaller first", "Adatméret: kisebb elöl"),
+    "bytes_desc": ("File size: larger first", "Adatméret: nagyobb elöl"),
+    "sorting": ("Reading picture dimensions…", "Képméretek beolvasása…"),
+    "sorted": ("Sorted: {order}.", "Rendezve: {order}."),
     "tight": ("Tight rows", "Szoros sorok"),
     "small": ("Smaller portraits", "Álló képek kisebben"),
     "square_view": ("Square view", "Négyzet nézet"),
@@ -81,6 +91,16 @@ TEXT = {   # kulcs: (angol, magyar); ami itt nincs, azt a főprogram szótáráb
     "perm_warning": ("⚠  WARNING!  The files will be deleted PERMANENTLY!",
                      "⚠  FIGYELEM!  A fájlok VÉGLEGESEN törlődnek!"),
 }
+ORDERS = ("name_asc", "name_desc", "dims_asc", "dims_desc", "bytes_asc", "bytes_desc")
+def name_key(path):
+    """Név szerint, mint az Intézőben: kep2 a kep10 előtt; azonos névnél a mappa dönt."""
+    parts = re.split(r"(\d+)", os.path.basename(path).casefold())
+    return ([(0, int(x), "") if x.isdecimal() else (1, 0, x) for x in parts if x], path.casefold())
+def file_bytes(path):
+    try:
+        return os.path.getsize(path)
+    except OSError:
+        return -1
 GEOMETRY_RE = re.compile(r"^(\d+)x(\d+)(?:([+-]-?\d+)([+-]-?\d+))?$")
 def settings_path(api):
     """A beállításfájl helye: %APPDATA%\\KepOsszehasonlito\\ – ugyanaz a mappa, mint a főprogramé."""
@@ -149,6 +169,8 @@ class Sorter(tk.Toplevel):
         self.dims = {}                  # útvonal -> (szélesség, magasság), ha már ismert
         self.dims_version = self.items_version = 0
         self._layout_key = None
+        self.order = saved.get("order") if saved.get("order") in ORDERS else ORDERS[0]
+        self._sort_pending = False      # méret szerinti rendezés vár a méretek beolvasására
         self.tight = bool(saved.get("tight", False))
         self.small = bool(saved.get("small", False))
         self.square = bool(saved.get("square", False))   # négyzet nézet (a kép közepe, legnagyobb négyzet)
@@ -219,17 +241,20 @@ class Sorter(tk.Toplevel):
             return None
         if m.group(3) is None:
             return f"{w}x{h}"
-        x, y = int(m.group(3)), int(m.group(4))
         sw, sh = self.winfo_screenwidth(), self.winfo_screenheight()
-        if x > sw - 100 or y > sh - 100 or x < -(w - 100) or y < -10:
+        # a Tk negatív helyet "+-207" alakban ad; a "-207" a jobb / alsó széltől mért távolság
+        x, y = (int(text[1:]) if text[0] == "+" else screen - length - int(text[1:])
+                for text, screen, length in ((m.group(3), sw, w), (m.group(4), sh, h)))
+        if x > sw - 100 or y > sh - 100 or x < -10 or y < -10:
             return f"{w}x{h}"                 # a hely kilógna a képernyőről: csak a méret marad
-        return f"{w}x{h}{x:+d}{y:+d}"
+        return f"{w}x{h}+{x}+{y}"
     def settings(self):
         try:
             zoomed = self.state() == "zoomed"
         except tk.TclError:
             zoomed = False
         return {"level": self.level, "pad": self.pad, "tight": self.tight, "small": self.small, "square": self.square,
+                "order": self.order,
                 "pics_only": self.v_pics.get(), "recursive": self.v_rec.get(),
                 "last_folder": self.last_folder, "last_dest": self.last_dest,
                 "zoomed": zoomed, "geometry": self._normal_geo}
@@ -274,30 +299,38 @@ class Sorter(tk.Toplevel):
         return widget
     def _build(self):
         W = self._widget
-        source = ttk.Frame(self, padding=(8, 8, 8, 0))
-        source.pack(fill="x")
+        # közös rács: balra a két gombsor, jobb szélen a két csúszka, soronként egy vonalban
+        header = self.header = ttk.Frame(self, padding=8)
+        header.pack(fill="x")
+        header.columnconfigure(1, weight=1)     # ez a köz tolja a csúszkákat a jobb szélre
+        source = ttk.Frame(header)
+        source.grid(row=0, column=0, sticky="w", pady=(0, 4))
         W(ttk.Button, source, "import_folder", command=self.import_folder).pack(side="left")
         W(ttk.Checkbutton, source, "recursive", variable=self.v_rec,
           command=self.options_changed).pack(side="left", padx=8)
         W(ttk.Button, source, "import_marked", command=self.import_marked).pack(side="left")
         W(ttk.Button, source, "clear", command=self.clear).pack(side="left", padx=8)
-        actions = ttk.Frame(self, padding=8)
-        actions.pack(fill="x")
-        # a két csúszka egyforma, egymás alatt, párhuzamosan (jobb oldalt)
-        sliders = ttk.Frame(actions)
-        sliders.pack(side="right")
-        W(ttk.Label, sliders, "size", width=11, anchor="w").grid(row=0, column=0, sticky="w")
-        self.scale = ttk.Scale(sliders, from_=0, to=len(LEVELS) - 1, length=SLIDER_LEN, value=self.level,
+        W(ttk.Label, source, "order").pack(side="left", padx=(8, 4))
+        self.order_box = ttk.Combobox(source, state="readonly", width=24)
+        self.order_box.pack(side="left")
+        self.order_box.bind("<<ComboboxSelected>>", self.on_order)
+        for key in ("<MouseWheel>", "<Button-4>", "<Button-5>"):    # a görgő ne váltson véletlenül sorrendet
+            self.order_box.bind(key, self.on_wheel)
+        actions = ttk.Frame(header)
+        actions.grid(row=1, column=0, sticky="w")
+        # a két csúszka egyforma, egymás alatt, párhuzamosan (a jobb szélen)
+        W(ttk.Label, header, "size", anchor="w").grid(row=0, column=2, sticky="w", padx=(12, 0), pady=(0, 4))
+        self.scale = ttk.Scale(header, from_=0, to=len(LEVELS) - 1, length=SLIDER_LEN, value=self.level,
                                command=self.on_scale)
-        self.scale.grid(row=0, column=1, padx=6, pady=1)
-        self.size_label = ttk.Label(sliders, width=16, anchor="w")
-        self.size_label.grid(row=0, column=2, sticky="w")
-        W(ttk.Label, sliders, "gap", width=11, anchor="w").grid(row=1, column=0, sticky="w")
-        self.gap_scale = ttk.Scale(sliders, from_=0, to=PAD_MAX, length=SLIDER_LEN, value=self.pad,
+        self.scale.grid(row=0, column=3, padx=6, pady=(0, 4))
+        self.size_label = ttk.Label(header, width=15, anchor="w")
+        self.size_label.grid(row=0, column=4, sticky="w", pady=(0, 4))
+        W(ttk.Label, header, "gap", anchor="w").grid(row=1, column=2, sticky="w", padx=(12, 0))
+        self.gap_scale = ttk.Scale(header, from_=0, to=PAD_MAX, length=SLIDER_LEN, value=self.pad,
                                    command=self.on_gap)
-        self.gap_scale.grid(row=1, column=1, padx=6, pady=1)
-        self.gap_label = ttk.Label(sliders, width=16, anchor="w")
-        self.gap_label.grid(row=1, column=2, sticky="w")
+        self.gap_scale.grid(row=1, column=3, padx=6)
+        self.gap_label = ttk.Label(header, width=15, anchor="w")
+        self.gap_label.grid(row=1, column=4, sticky="w")
         W(ttk.Button, actions, "copy", command=lambda: self.transfer(False)).pack(side="left")
         W(ttk.Button, actions, "cut", command=lambda: self.transfer(True)).pack(side="left", padx=4)
         W(ttk.Button, actions, "delete", command=lambda: self.delete(False),
@@ -342,12 +375,61 @@ class Sorter(tk.Toplevel):
         self.size_label.config(text=self.size_text(self.level))
         self.gap_label.config(text=f"{2 * self.pad} px")
         self.update_counts()
+        self.order_box.config(values=[self.t(key) for key in ORDERS])
+        self.order_box.current(ORDERS.index(self.order))
+        self.fit_minsize()
         self.schedule_redraw()
+    def fit_minsize(self):
+        """Az ablak ne lehessen keskenyebb a fejlécnél, így a feliratok nem csúsznak egymásba."""
+        room = self.winfo_screenwidth() - 20
+        for scale in (self.scale, self.gap_scale):
+            scale.config(length=SLIDER_LEN)
+        self.update_idletasks()
+        excess = self.header.winfo_reqwidth() - room
+        if excess > 0:                          # keskeny képernyőn a két csúszka rövidül
+            for scale in (self.scale, self.gap_scale):
+                scale.config(length=max(60, SLIDER_LEN - excess))
+            self.update_idletasks()
+        self.minsize(max(900, min(self.header.winfo_reqwidth(), room)), 400)
     def set_status(self, key, **values):
         self.status_key = (key, values)
+        if key == "sorted":                     # a sorrend neve a választott nyelven
+            values = {"order": self.t(self.order)}
         self.status.config(text=self.t(key, **values))
     def update_counts(self):
         self.count_label.config(text=self.t("count", n=len(self.items), s=len(self.selected)))
+    # ───────────── sorrend ─────────────
+    def on_order(self, _event=None):
+        self.order = ORDERS[self.order_box.current()]
+        self.order_box.selection_clear()
+        self.canvas.focus_set()
+        self.sort_items()
+        self.canvas.yview_moveto(0)
+        self.schedule_redraw()
+        self.save_settings()
+    def sort_items(self):
+        """A képek sorba rendezése; a kijelölés megmarad. Méretnél előbb be kell olvasni a méreteket."""
+        field, direction = self.order.split("_")
+        self._sort_pending = field == "dims" and any(p not in self.dims for p in self.items)
+        if self._sort_pending:
+            self.set_status("sorting")
+            self.start_dim_scan()
+            return
+        anchor = self.items[self.anchor] if self.anchor is not None and self.anchor < len(self.items) else None
+        if field == "name":
+            self.items.sort(key=name_key, reverse=direction == "desc")
+        else:
+            self.items.sort(key=name_key)       # egyforma méretnél név szerint
+            if field == "dims":
+                key = lambda p: self.dims[p][0] * self.dims[p][1]
+            else:
+                key = file_bytes
+            self.items.sort(key=key, reverse=direction == "desc")
+        self.anchor = self.items.index(anchor) if anchor else None
+        self.items_version += 1
+        self.set_status("sorted")
+    def _need_dims(self):
+        return (self.tight and not self.square) or self._sort_pending
     # ───────────── elrendezés és rajzolás ─────────────
     def level_size(self, level):
         spec = LEVELS[level]
@@ -561,7 +643,7 @@ class Sorter(tk.Toplevel):
             self._results.put((path, (box, square), result))
     # a képek méretének előzetes beolvasása a "Szoros sorok" módhoz (csak a fejlécet olvassa)
     def start_dim_scan(self):
-        if self._dim_alive or not self.tight or self.square or self._closed or not self.items:
+        if self._dim_alive or not self._need_dims() or self._closed or not self.items:
             return
         row = max(0, bisect_right(self.row_top, self.canvas.canvasy(0)) - 1)
         start = min(row * self.cols, len(self.items))
@@ -574,7 +656,7 @@ class Sorter(tk.Toplevel):
             try:
                 gdi = self.api.gdi()
                 for path in todo:
-                    if self._closed or not self.tight or self.square:
+                    if self._closed or not self._need_dims():
                         break
                     try:
                         batch.append((path, tuple(gdi.size(path))))
@@ -638,6 +720,10 @@ class Sorter(tk.Toplevel):
         if kind == "dims_end":
             self._dim_alive = False
             self.start_dim_scan()                   # közben hozzáadott képek vagy újra bekapcsolt mód
+            if self._sort_pending and not self._dim_alive:
+                self.sort_items()
+                self.canvas.yview_moveto(0)
+                return True                         # új sorrend: újrarajzolás
             return False
         self._import_done(kind, data)
         return False
@@ -766,6 +852,7 @@ class Sorter(tk.Toplevel):
                 self.items.append(path)
                 new += 1
         self.items_version += 1
+        self.sort_items()
         self.update_counts()
         self.schedule_redraw()
         self.start_dim_scan()
@@ -819,6 +906,7 @@ class Sorter(tk.Toplevel):
         if self.busy:
             return
         self.items, self.selected, self.anchor = [], set(), None
+        self._sort_pending = False
         self.known.clear()
         self.dims.clear()
         self.items_version += 1
