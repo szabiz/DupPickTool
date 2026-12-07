@@ -8,6 +8,7 @@ A főprogram a "Válogató" gombbal indítja:  valogato.Sorter(app, api)
   app – a főablak (App), api – a főprogram modulja (tr, gdi, collect, to_recycle_bin, ...).
 A főprogramot nem importálja, így nem töltődik be kétszer.
 Változások:
+  • "EXIF forgatás" rádiógomb a "Sorrend" menü után (alapból kikapcsolva; újabb kattintás kikapcsolja);
   • a két rádiógomb helyett egyetlen "Négyzet nézet" jelölőnégyzet van, az "Álló képek kisebben" után;
   • a négyzet nézet mindig a kép KÖZEPÉT mutatja, a lehető legnagyobb négyzetes kivágásban
     (a kép rövidebb oldala adja a négyzet oldalát, a hosszabb oldalból középről vág);
@@ -59,6 +60,7 @@ TEXT = {   # kulcs: (angol, magyar); ami itt nincs, azt a főprogram szótáráb
     "bytes_desc": ("File size: larger first", "Adatméret: nagyobb elöl"),
     "sorting": ("Reading picture dimensions…", "Képméretek beolvasása…"),
     "sorted": ("Sorted: {order}.", "Rendezve: {order}."),
+    "exif": ("EXIF rotation", "EXIF forgatás"),
     "tight": ("Tight rows", "Szoros sorok"),
     "small": ("Smaller portraits", "Álló képek kisebben"),
     "square_view": ("Square view", "Négyzet nézet"),
@@ -126,6 +128,58 @@ def clamp_int(value, low, high, default):
         return max(low, min(high, int(value)))
     except (TypeError, ValueError):
         return default
+def exif_orientation(path):
+    """A JPG EXIF tájolása (1–8); ha nincs vagy nem olvasható, 1 (nem kell forgatni)."""
+    try:
+        with open(path, "rb") as f:
+            if f.read(2) != b"\xff\xd8":
+                return 1
+            while True:
+                head = f.read(4)
+                if len(head) < 4 or head[0] != 0xFF or head[1] in (0xD9, 0xDA):
+                    return 1
+                size = int.from_bytes(head[2:], "big") - 2
+                if size < 0:
+                    return 1
+                if head[1] != 0xE1:
+                    f.seek(size, 1)
+                    continue
+                data = f.read(size)
+                if data[:6] != b"Exif\0\0":
+                    continue                          # pl. XMP blokk: keressük tovább
+                tiff = data[6:]
+                order = {b"II": "little", b"MM": "big"}.get(tiff[:2])
+                if order is None:
+                    return 1
+                num = lambda pos, n: int.from_bytes(tiff[pos:pos + n], order)
+                start = num(4, 4)
+                for i in range(num(start, 2)):
+                    entry = start + 2 + 12 * i
+                    if num(entry, 2) == 0x0112:       # Orientation
+                        value = num(entry + 8, 2)
+                        return value if 1 <= value <= 8 else 1
+                return 1
+    except OSError:
+        return 1
+def orient_rgb(rgb, w, h, o):
+    """Az RGB kép elforgatása / tükrözése az EXIF tájolás szerint. Visszaad: (RGB, sz, m)."""
+    if o in (2, 3):                                   # 180°-os forgatás
+        rev = rgb[::-1]
+        out = bytearray(rev)
+        out[0::3], out[2::3] = rev[2::3], rev[0::3]
+        rgb = bytes(out)
+    if o in (2, 4):                                   # függőleges tükrözés (2: a 180° után vízszintes lesz)
+        stride = w * 3
+        rgb = b"".join(rgb[y * stride:(y + 1) * stride] for y in range(h - 1, -1, -1))
+    if o < 5:
+        return rgb, w, h
+    out, stride, new_stride = bytearray(len(rgb)), w * 3, h * 3
+    for row in range(w):                              # 5–8: a szélesség és a magasság felcserélődik
+        x = w - 1 - row if o in (7, 8) else row
+        for c in range(3):
+            column = rgb[x * 3 + c::stride]
+            out[row * new_stride + c:(row + 1) * new_stride:3] = column[::-1] if o in (6, 7) else column
+    return bytes(out), h, w
 class Thumb:
     """Egy kicsinyített kép: a normál és (igény szerint) a halványított változata."""
     __slots__ = ("photo", "rgb", "w", "h", "faded")
@@ -167,6 +221,7 @@ class Sorter(tk.Toplevel):
         self.cell_w = 1
         self.row_top = [0]              # a sorok teteje (a sorok magassága változhat)
         self.dims = {}                  # útvonal -> (szélesség, magasság), ha már ismert
+        self.orient = {}                # útvonal -> EXIF tájolás (1–8)
         self.dims_version = self.items_version = 0
         self._layout_key = None
         self.order = saved.get("order") if saved.get("order") in ORDERS else ORDERS[0]
@@ -175,6 +230,8 @@ class Sorter(tk.Toplevel):
         self.small = bool(saved.get("small", False))
         self.square = bool(saved.get("square", False))   # négyzet nézet (a kép közepe, legnagyobb négyzet)
         self._thumb_square = self.square                # milyen nézethez készült a gyorsítótár
+        self.exif = bool(saved.get("exif", False))       # forgatás az EXIF szerint
+        self._thumb_exif = self.exif
         self._dim_alive = False
         self._relayout_job = None
         self.cols, self.rows, self.offset = 1, 0, 0
@@ -199,6 +256,7 @@ class Sorter(tk.Toplevel):
         self.v_tight = tk.BooleanVar(value=self.tight)   # szoros sorok: a sor a legmagasabb képéhez igazodik
         self.v_small = tk.BooleanVar(value=self.small)   # az álló képek kisebbek, kevesebb a fehér köz
         self.v_square = tk.BooleanVar(value=self.square)  # négyzet nézet
+        self.v_exif = tk.BooleanVar(value=self.exif)
         try:
             api.gdi()                   # a GDI+ induljon el a fő szálon, mielőtt a kicsinyítő szál használja
         except OSError:
@@ -254,6 +312,7 @@ class Sorter(tk.Toplevel):
         except tk.TclError:
             zoomed = False
         return {"level": self.level, "pad": self.pad, "tight": self.tight, "small": self.small, "square": self.square,
+                "exif": self.exif,
                 "order": self.order,
                 "pics_only": self.v_pics.get(), "recursive": self.v_rec.get(),
                 "last_folder": self.last_folder, "last_dest": self.last_dest,
@@ -316,6 +375,8 @@ class Sorter(tk.Toplevel):
         self.order_box.bind("<<ComboboxSelected>>", self.on_order)
         for key in ("<MouseWheel>", "<Button-4>", "<Button-5>"):    # a görgő ne váltson véletlenül sorrendet
             self.order_box.bind(key, self.on_wheel)
+        W(ttk.Radiobutton, source, "exif", variable=self.v_exif, value=True,
+          command=self.toggle_exif).pack(side="left", padx=(10, 0))
         actions = ttk.Frame(header)
         actions.grid(row=1, column=0, sticky="w")
         # a két csúszka egyforma, egymás alatt, párhuzamosan (a jobb szélen)
@@ -444,6 +505,8 @@ class Sorter(tk.Toplevel):
         """A kicsinyített kép magassága; amíg a mérete nem ismert, a doboz teljes magassága."""
         d = self.dims.get(path)
         bw, bh = self.box
+        if d and self.exif and self.orient.get(path, 1) >= 5:
+            d = d[::-1]                         # elforgatva a szélesség és a magasság felcserélődik
         if self.square or not d or d[0] < 1 or d[1] < 1:
             return bh
         return max(1, round(d[1] * min(1.0, bw / d[0], bh / d[1])))
@@ -451,13 +514,15 @@ class Sorter(tk.Toplevel):
         width = max(self.canvas.winfo_width(), 1)
         size = self.level_size(self.level)
         box = (size, size if self.square or not self.small else round(size * 0.75))
-        if box != self.box or self.square != self._thumb_square:   # új méret / alak / nézet: elavult képek
-            self.box, self.size, self._thumb_square = box, size, self.square
+        view = (self.square, self.exif)
+        if box != self.box or view != (self._thumb_square, self._thumb_exif):   # új méret / nézet / forgatás
+            self.box, self.size = box, size
+            self._thumb_square, self._thumb_exif = view
             self.cache.clear()
             with self._lock:
                 self._wanted = []
         name_h = 0 if self.v_pics.get() else NAME_H
-        key = (width, box, self.pad, name_h, self.tight, self.square, len(self.items), self.items_version, self.dims_version)
+        key = (width, box, self.pad, name_h, self.tight, self.square, self.exif, len(self.items), self.items_version, self.dims_version)
         if key == self._layout_key:
             return
         self._layout_key = key
@@ -635,12 +700,19 @@ class Sorter(tk.Toplevel):
                     continue
                 path = self._wanted.pop(0)
                 self._inflight.add(path)
-                box, square = self.box, self.square
+                box, square, exif = self.box, self.square, self.exif
             try:
-                result = self._make_thumb(path, box, state, square)
+                o = exif_orientation(path)
+                turn = o if exif else 1
+                # 90°-os forgatásnál felcserélt dobozba kicsinyítünk, hogy forgatás után beleférjen
+                result = self._make_thumb(path, box[::-1] if turn >= 5 else box, state, square)
+                ow, oh, w, h, rgb = result
+                if turn > 1:
+                    rgb, w, h = orient_rgb(rgb, w, h, turn)
+                result = ow, oh, w, h, rgb, o
             except Exception:                       # sérült vagy nem olvasható kép: "?" jelzés lesz
                 result = None
-            self._results.put((path, (box, square), result))
+            self._results.put((path, (box, square, exif), result))
     # a képek méretének előzetes beolvasása a "Szoros sorok" módhoz (csak a fejlécet olvassa)
     def start_dim_scan(self):
         if self._dim_alive or not self._need_dims() or self._closed or not self.items:
@@ -659,9 +731,9 @@ class Sorter(tk.Toplevel):
                     if self._closed or not self._need_dims():
                         break
                     try:
-                        batch.append((path, tuple(gdi.size(path))))
+                        batch.append((path, tuple(gdi.size(path)), exif_orientation(path)))
                     except Exception:
-                        batch.append((path, (0, 0)))
+                        batch.append((path, (0, 0), 1))
                     if len(batch) >= 60:
                         self._events.put(("dims", batch))
                         batch = []
@@ -681,11 +753,12 @@ class Sorter(tk.Toplevel):
                 with self._lock:
                     self._inflight.discard(path)
                 changed = True
-                if box != (self.box, self.square):  # közben megváltozott a méret: az eredmény elavult
+                if box != (self.box, self.square, self.exif):  # közben megváltozott a méret: az eredmény elavult
                     continue
                 thumb = Thumb()
                 if result:
-                    ow, oh, w, h, rgb = result
+                    ow, oh, w, h, rgb, o = result
+                    self.orient[path] = o
                     if path not in self.dims:
                         self.dims[path] = (ow, oh)
                         dims_changed = dims_changed or (self.tight and not self.square)
@@ -712,7 +785,8 @@ class Sorter(tk.Toplevel):
         """A háttérszálak üzenetei. Igaz, ha új méretadat érkezett (a sorok magassága változhat)."""
         if kind == "dims":
             new = False
-            for path, d in data:
+            for path, d, o in data:
+                self.orient[path] = o
                 if path not in self.dims:
                     self.dims[path] = d
                     new = True
@@ -766,6 +840,13 @@ class Sorter(tk.Toplevel):
         state = "disabled" if self.square else "normal"
         self.cb_tight.config(state=state)
         self.cb_small.config(state=state)
+    def toggle_exif(self):
+        """A rádiógomb magától nem kapcsolható ki, ezért minden kattintás átváltja."""
+        self.exif = not self.exif
+        self.v_exif.set(self.exif)
+        self.relayout()
+        self.save_settings()
+        self.canvas.focus_set()
     def options_toggled(self):
         self.tight, self.small = self.v_tight.get(), self.v_small.get()
         self.square = self.v_square.get()
@@ -909,6 +990,7 @@ class Sorter(tk.Toplevel):
         self._sort_pending = False
         self.known.clear()
         self.dims.clear()
+        self.orient.clear()
         self.items_version += 1
         self.cache.clear()
         with self._lock:
