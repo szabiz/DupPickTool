@@ -49,8 +49,8 @@ Double-click **`Build.bat`** (or run it from a command prompt):
 
 | Command | Result |
 |---|---|
-| `Build.bat` | single file: `dist\DupPickTool.exe` |
-| `Build.bat folder` | folder build: `dist\DupPickTool\DupPickTool.exe` (starts faster, fewer antivirus false alarms) |
+| `Build.bat` | folder build: `dist\DupPickTool\DupPickTool.exe` (starts faster, fewer antivirus false alarms) |
+| `Build.bat single` | single file: `dist\DupPickTool.exe` |
 
 The script checks for Python 3.9+, creates a private virtual environment in `build\venv`, installs
 [PyInstaller](https://pyinstaller.org) there (nothing is installed into your system Python), builds the program and prints the
@@ -61,9 +61,10 @@ SHA-256 of the result. Set `NOPAUSE=1` to skip the final "press any key".
 
 ## Quick start
 
-1. **Add folder** (or **Add files**), set the similarity threshold, press **Start**.
-2. Click a result to preview it; **Show differences** highlights what changed.
-3. **Mark duplicates**, check the marks, then **Delete** (Recycle Bin).
+1. Extract the downloaded `.zip` archive and run **`DupPickTool.exe`** (keep the `_internal` folder next to it).
+2. **Add folder** (or **Add files**), set the similarity threshold, press **Start**.
+3. Click a result to preview it; **Show differences** highlights what changed.
+4. **Mark duplicates**, check the marks, then **Delete** (Recycle Bin).
 
 The built-in **Help** button explains every control, key and mouse action.
 
