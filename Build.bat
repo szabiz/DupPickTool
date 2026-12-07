@@ -3,9 +3,9 @@ setlocal EnableExtensions
 rem ===========================================================================
 rem  DupPickTool - build script (Windows)
 rem
-rem  Usage:   Build.bat          single file   -> dist\DupPickTool.exe
-rem           Build.bat folder   folder build  -> dist\DupPickTool\DupPickTool.exe
+rem  Usage:   Build.bat          folder build  -> dist\DupPickTool\DupPickTool.exe
 rem                              (starts faster, fewer antivirus false alarms)
+rem           Build.bat single   single file   -> dist\DupPickTool.exe
 rem
 rem  Needs Python 3.9 or newer with Tcl/Tk (the python.org installer has it).
 rem  PyInstaller is installed into a private virtual environment (build\venv),
@@ -14,11 +14,11 @@ rem ===========================================================================
 cd /d "%~dp0"
 
 set "NAME=DupPickTool"
-set "MODE=--onefile"
-set "TARGET=dist\%NAME%.exe"
-if /i "%~1"=="folder" (
-    set "MODE=--onedir"
-    set "TARGET=dist\%NAME%\%NAME%.exe"
+set "MODE=--onedir"
+set "TARGET=dist\%NAME%\%NAME%.exe"
+if /i "%~1"=="single" (
+    set "MODE=--onefile"
+    set "TARGET=dist\%NAME%.exe"
 )
 
 rem --- 1. find a suitable Python -------------------------------------------
@@ -62,15 +62,48 @@ if not exist "build\venv\Scripts\python.exe" (
 )
 set "VPY=build\venv\Scripts\python.exe"
 echo Installing / updating PyInstaller...
-"%VPY%" -m pip install --upgrade --quiet pip pyinstaller
+"%VPY%" -m pip install --no-cache-dir --upgrade --quiet pip pyinstaller
 if errorlevel 1 (
     echo [ERROR] Could not install PyInstaller. Check your internet connection.
     goto :fail
 )
 
+rem --- 3.5. generate version info for antivirus trust ----------------------
+if not exist "build" mkdir "build"
+(
+echo VSVersionInfo^(
+echo   ffi=FixedFileInfo^(
+echo     filevers=^(1, 0, 0, 0^),
+echo     prodvers=^(1, 0, 0, 0^),
+echo     mask=0x3f,
+echo     flags=0x0,
+echo     OS=0x40004,
+echo     fileType=0x1,
+echo     subtype=0x0,
+echo     date=^(0, 0^)
+echo   ^),
+echo   kids=[
+echo     StringFileInfo^([
+echo       StringTable^(
+echo         u'040904B0',
+echo         [StringStruct^(u'CompanyName', u'szabiz'^),
+echo          StringStruct^(u'FileDescription', u'DupPickTool - Duplicate Picture Finder'^),
+echo          StringStruct^(u'FileVersion', u'1.0.0.0'^),
+echo          StringStruct^(u'InternalName', u'DupPickTool'^),
+echo          StringStruct^(u'LegalCopyright', u'Copyright ^(c^) 2026 szabiz'^),
+echo          StringStruct^(u'OriginalFilename', u'DupPickTool.exe'^),
+echo          StringStruct^(u'ProductName', u'DupPickTool'^),
+echo          StringStruct^(u'ProductVersion', u'1.0.0.0'^)]^)
+echo     ]^),
+echo     VarFileInfo^([VarStruct^(u'Translation', [1033, 1200]^)]^)
+echo   ]
+echo ^)
+) > "%~dp0build\version_info.txt"
+
 rem --- 4. build -------------------------------------------------------------
 echo Building %TARGET% ...
-"%VPY%" -m PyInstaller --noconfirm --clean %MODE% --windowed --name %NAME% ^
+"%VPY%" -m PyInstaller --noconfirm --clean %MODE% --windowed --noupx --name %NAME% ^
+    --version-file "%~dp0build\version_info.txt" ^
     --paths . --hidden-import valogato ^
     --distpath dist --workpath build\work --specpath build ^
     kep_osszehasonlito.py
@@ -104,7 +137,7 @@ exit /b 0
 
 :no_python
 echo [ERROR] Python 3.9 or newer was not found.
-echo         Install it from https://www.python.org/downloads/ and run this script again.
+echo         Install it from https://python.org and run this script again.
 
 :fail
 echo.
