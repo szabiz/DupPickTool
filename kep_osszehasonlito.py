@@ -43,6 +43,8 @@ import subprocess
 import sys
 import threading
 import time
+import traceback
+import tkinter.font
 import tkinter as tk
 import uuid
 import webbrowser
@@ -105,6 +107,8 @@ TEXT = {   # kulcs: (angol, magyar)
     "col_score": ("Match", "Egyezés"),
     "col_size": ("Size", "Méret"),
     "col_folder": ("Folder", "Mappa"),
+    "col_dims": ("Dimensions", "Képméret"),
+    "p_info": ("Reading picture dimensions", "Képméretek beolvasása"),
     "prev_first": ("First item of group", "Csoport első eleme"),
     "prev_sel": ("Highlighted file", "Kijelölt fájl"),
     "ready": ("Add a folder or files, then start the search.", "Adj hozzá mappát vagy fájlokat, majd indítsd a keresést."),
@@ -143,14 +147,13 @@ TEXT = {   # kulcs: (angol, magyar)
     "mark_dups": ("Mark duplicates", "Másodpéldányok jelölése"),
     "unmark": ("Unmark", "Jelölés megszüntetése"),
     "unmark_title": ("Remove marks", "Jelölések megszüntetése"),
-    "unmark_sel": ("Remove the mark from the HIGHLIGHTED files only?\nMarks to remove: {n} (all marks: {total})",
-                   "Csak a KÉKKEL KIEMELT fájlok jelölését szüntessem meg?\nMegszűnő jelölés: {n} (összes jelölés: {total})"),
-    "unmark_all": ("Remove ALL marks?\nMarks to remove: {n}", "MINDEN jelölést megszüntessek?\nMegszűnő jelölés: {n}"),
+    "unmark_ask": ("Which marks should be removed?\n\nAll marks: {total}\nOn fully highlighted (blue) rows: {n}",
+                   "Melyik jelöléseket szüntessem meg?\n\nÖsszes jelölés: {total}\nA kékkel kijelölt sorokon: {n}"),
+    "unmark_btn_all": ("All", "Mind"),
+    "unmark_btn_sel": ("Highlighted only", "Csak teljesen kijelöltek"),
     "unmark_empty": ("There are no marks.", "Nincs egyetlen jelölés sem."),
-    "unmark_none_sel": ("None of the highlighted files is marked.\n"
-                        "Press Esc to remove the highlight, then the button applies to all marks.",
-                        "A kiemelt fájlok közül egyik sincs megjelölve.\n"
-                        "Nyomj Esc-et a kiemelés megszüntetéséhez, ekkor a gomb minden jelölésre vonatkozik."),
+    "unmark_none_sel": ("None of the highlighted files is marked. Nothing was changed.",
+                        "A kijelölt sorok közül egyik sincs megjelölve. Semmi nem változott."),
     "unmarked": ("{n} mark(s) removed. No file was deleted.", "{n} jelölés megszüntetve. Fájl nem törlődött."),
     "ask_clear": ("Clear the whole list?\nResults, marks and added folders/files are removed from the program.\n"
                   "Nothing is deleted from the computer.",
@@ -287,8 +290,19 @@ Click on the circle – mark / unmark.
 Ctrl + left click anywhere on the file – mark / unmark.
 Double click on the file – open with the Windows program.
 
+COLUMNS
+Click a column title – sort the groups; click again to reverse.
+Only the order of the groups changes, not the order inside a group. The top
+(100%) file of each group counts. For "Match" (the top one is always 100%)
+the best other match of the group counts.
+Drag a column title left or right – move the column.
+Drag the line between titles – change the width; double click it – fit.
+The order and widths are remembered. Shift + wheel scrolls sideways.
+
 KEYBOARD
 Space – mark / unmark the highlighted file(s).
+Ctrl + A – highlight (blue) every file; the circles do not change.
+Unmark button – asks: All / Highlighted only / Cancel.
 Clear list – empties the program, nothing is deleted from disk.
 Del (or the Delete button with the bin) – marked files to the Recycle Bin.
 Shift + Del or Ctrl + Shift + Del – delete marked files PERMANENTLY.
@@ -374,6 +388,8 @@ duplicates: takes over every picture of the duplicate groups found in the main w
 Click on a picture – it fades = selected; click again = deselected.
 Shift + click – range. Ctrl + A – all. Esc – none. Double click – open.
 The slider (or Ctrl + wheel) sets the picture size.
+Order (next to Clear list) – name A–Z / Z–A, dimensions or file size, smaller or
+larger first. Remembered.
 Pictures only – hides the file names.
 Tight rows – a row is only as high as its tallest picture (removes the white gaps
 where a row has no portrait picture).
@@ -416,8 +432,20 @@ Kattintás a körön – megjelölés / visszavonás.
 Ctrl + bal kattintás bárhol a fájlon – megjelölés / visszavonás.
 Dupla kattintás a fájlon – megnyitás a Windows programjával.
 
+OSZLOPOK
+Kattintás az oszlop nevén – a csoportok rendezése; újabb kattintás: fordítva.
+Csak a csoportok sorrendje változik, a csoporton belüli nem. A csoport felső
+(100%-os) fájlja számít. Az "Egyezés" oszlopnál (a felső mindig 100%) a
+csoport legjobb további egyezése számít.
+Az oszlop nevét balra-jobbra húzva – az oszlop áthelyezése.
+A nevek közti vonalat húzva – szélesség; dupla kattintás rajta – igazítás.
+A sorrendet és a szélességet megjegyzi. Shift + görgő: vízszintes görgetés.
+
+
 BILLENTYŰK
 Szóköz – a kiemelt fájl(ok) megjelölése / visszavonása.
+Ctrl + A – minden fájl kék kijelölése; a jelölőkörök nem változnak.
+Jelölés megszüntetése gomb – Mind / Csak teljesen kijelöltek / Mégse.
 Lista ürítése – kiüríti a programot, a gépről semmit nem töröl.
 Del (vagy a kosaras Törlés gomb) – a megjelöltek a Lomtárba.
 Shift + Del vagy Ctrl + Shift + Del – a megjelöltek VÉGLEGES törlése.
@@ -503,6 +531,8 @@ mappa, almappákkal vagy anélkül; csak a képek kerülnek be. Duplák
 Kattintás a képre – elhalványodik = kijelölve; újabb kattintás = visszavonja.
 Shift + kattintás – tartomány. Ctrl + A – mind. Esc – semmi. Dupla kattintás – megnyitás.
 A csúszka (vagy Ctrl + görgő) a képméretet állítja.
+Sorrend (a Lista ürítése mellett) – név A–Z / Z–A, méret vagy adatméret,
+kisebb vagy nagyobb elöl. Megjegyzi.
 Csak képek – elrejti a fájlneveket.
 Szoros sorok – a sor csak a legmagasabb képe magasságú (eltűnik a fehér köz
 ott, ahol a sorban nincs álló kép).
@@ -532,25 +562,34 @@ SETTINGS_FILE = os.path.join(os.environ.get("APPDATA") or os.path.expanduser("~"
                              "KepOsszehasonlito", "settings.json")
 
 
-def load_language():
-    """Az utoljára választott nyelv; első indításkor (vagy hibás fájlnál) angol."""
+def load_settings():
     try:
         with open(SETTINGS_FILE, encoding="utf-8") as f:
-            code = json.load(f)["language"]
-        if code in LANGUAGES.values():
-            return code
-    except (OSError, ValueError, KeyError, TypeError):
-        pass
-    return "en"
+            data = json.load(f)
+        return data if isinstance(data, dict) else {}
+    except (OSError, ValueError):
+        return {}
 
 
-def save_language(code):
+def save_setting(name, value):
+    data = load_settings()
+    data[name] = value
     try:
         os.makedirs(os.path.dirname(SETTINGS_FILE), exist_ok=True)
         with open(SETTINGS_FILE, "w", encoding="utf-8") as f:
-            json.dump({"language": code}, f)
+            json.dump(data, f)
     except OSError:
-        pass   # ha nem írható, a program működik, csak nem jegyzi meg a nyelvet
+        pass   # ha nem írható, a program működik, csak nem jegyzi meg a beállítást
+
+
+def load_language():
+    """Az utoljára választott nyelv; első indításkor (vagy hibás fájlnál) angol."""
+    code = load_settings().get("language")
+    return code if code in LANGUAGES.values() else "en"
+
+
+def save_language(code):
+    save_setting("language", code)
 
 
 class Cancelled(Exception):
@@ -2121,6 +2160,28 @@ def bin_image(master):
     return img
 
 
+# a találati lista oszlopai: azonosító -> (szövegkulcs, alapszélesség)
+COLUMNS = {"file": ("col_file", 270), "score": ("col_score", 75), "size": ("col_size", 80),
+           "dims": ("col_dims", 105), "folder": ("col_folder", 420)}
+MARK_WIDTH = 58          # a jelölőkörök rögzített, bal szélső oszlopa
+
+
+def natural_key(text):
+    """Név szerinti sorrend, mint az Intézőben: kep2 a kep10 előtt."""
+    return [(0, int(part), "") if part.isdecimal() else (1, 0, part)
+            for part in re.split(r"(\d+)", text.casefold()) if part]
+
+
+def dimensions_of(path):
+    """(szélesség, magasság) képeknél; None, ha nem kép vagy nem olvasható."""
+    if os.path.splitext(path)[1].lower() not in IMAGE_EXT:
+        return None
+    try:
+        return tuple(gdi().size(path))
+    except OSError:
+        return None
+
+
 class Side:
     """A teljes képernyős nézet egyik oldala: vászon, görgetősávok, felirat."""
 
@@ -2522,11 +2583,16 @@ class App(tk.Tk):
         self.busy = False
         self.results = []
         self.paths = {}          # fa-elem -> útvonal
+        self.row_groups = {}
         self.marked = set()      # törlésre megjelölt útvonalak
         self.auto_marked = set() # a "Másodpéldányok jelölése" gomb által megjelöltek
         self.photos = [None, None]
         self.anchor = None       # Shift-kijelölés kezdőpontja
         self.diff_cache = {}
+        self.dims = {}           # útvonal -> (szélesség, magasság)
+        self.sort = None         # (oszlop, csökkenő?)
+        self.drag = None         # fejléc húzása: [oszlop, kezdő x, húzzuk?]
+        self.resizing = False
         self.resize_job = None
         self.translated = []     # (elem, szövegkulcs)
         self.status_key = ("ready", {})
@@ -2538,6 +2604,8 @@ class App(tk.Tk):
         self.bind("<Delete>", lambda e: self.delete(permanent=False))
         for key in ("<Shift-Delete>", "<Control-Shift-Delete>"):
             self.bind(key, lambda e: self.delete(permanent=True))
+        for key in ("<Control-a>", "<Control-A>"):
+            self.bind(key, self.highlight_all)
         self.after(100, self._poll)
         if WINDOWS:
             self.state("zoomed")             # teljes képernyő: nagyobb előnézet
@@ -2655,13 +2723,23 @@ class App(tk.Tk):
             self.preview_labels.append(lbl)
         self.arrange(side_by_side=True)
         self.stage.bind("<Configure>", self.on_resize)
-        self.tree = ttk.Treeview(main, columns=("score", "size", "folder"), selectmode="extended", height=5)
-        for col, width in (("#0", 260), ("score", 65), ("size", 70), ("folder", 220)):
-            self.tree.column(col, width=width, stretch=col in ("#0", "folder"))
+        # a main keret mérete nem függ az oszlopoktól, így szélesítéskor nem ugrál az elválasztó
+        main.grid_propagate(False)
+        main.rowconfigure(0, weight=1)
+        main.columnconfigure(0, weight=1)
+        self.tree = ttk.Treeview(main, columns=tuple(COLUMNS), selectmode="extended", height=5)
+        self.load_columns()
         scroll = ttk.Scrollbar(main, command=self.tree.yview)
-        self.tree.configure(yscrollcommand=scroll.set)
-        scroll.pack(side="right", fill="y")
-        self.tree.pack(side="left", fill="both", expand=True)
+        across = ttk.Scrollbar(main, orient="horizontal", command=self.tree.xview)
+        self.tree.configure(yscrollcommand=scroll.set, xscrollcommand=across.set)
+        self.tree.grid(row=0, column=0, sticky="nsew")
+        scroll.grid(row=0, column=1, sticky="ns")
+        across.grid(row=1, column=0, sticky="ew")
+        self.drop_line = tk.Frame(self.tree, width=3, background="#0067c0")   # ide kerül a húzott oszlop
+        self.tree.bind("<B1-Motion>", self.on_drag)
+        self.tree.bind("<ButtonRelease-1>", self.on_release)
+        self.tree.bind("<Shift-MouseWheel>",
+                       lambda e: (self.tree.xview_scroll(-60 if e.delta > 0 else 60, "units"), "break")[1])
         self.tree.bind("<<TreeviewSelect>>", self.show_preview)
         self.tree.bind("<Button-1>", self.on_click)
         self.tree.bind("<Control-Button-1>", lambda e: self.on_click(e, ctrl=True))
@@ -2703,14 +2781,8 @@ class App(tk.Tk):
         for widget, key in self.translated:
             widget.config(text=tr(key))
         self.update_switches()
-        for col, key in (("#0", "col_file"), ("score", "col_score"), ("size", "col_size"), ("folder", "col_folder")):
-            self.tree.heading(col, text=tr(key))
-        highlighted = [self.paths.get(i) for i in self.tree.selection()]
-        self.refresh()
-        again = [item for item, path in self.paths.items() if path in highlighted]
-        if again:
-            self.tree.focus(again[0])
-            self.tree.selection_set(again)
+        self.update_headings()
+        self.refresh_keeping_highlight()
         key, values = self.status_key
         self.status.config(text=tr(key, **values))
         if self.sorter is not None and self.sorter.winfo_exists():
@@ -2782,17 +2854,220 @@ class App(tk.Tk):
             self.sorter.lift()
             self.sorter.focus_force()
             return
+        before = set(self.winfo_children())
+        where = "valogato.py"
         try:
             import valogato
+            where = getattr(valogato, "__file__", where)
             self.sorter = valogato.Sorter(self, sys.modules[__name__])
-        except ImportError as e:
-            messagebox.showerror(tr("error"), f"valogato.py: {e}")
+        except Exception as e:   # ne maradjon üres ablak: bezárjuk, és megmutatjuk a hibát
+            for window in set(self.winfo_children()) - before:
+                window._closed = True
+                window.destroy()
+            details = "".join(traceback.format_exception(type(e), e, e.__traceback__))
+            self.clipboard_clear()
+            self.clipboard_append(f"{where}\n{details}")
+            messagebox.showerror(tr("error"), f"{where}\n\n{details[-1500:]}")
 
     def show_help(self):
         self.dialog(tr("help"), tr("help_text"))
         self.tree.focus_set()
 
+    # --- oszlopok és rendezés ---
+    def load_columns(self):
+        """Az oszlopok mentett sorrendje és szélessége."""
+        saved = load_settings().get("columns")
+        saved = saved if isinstance(saved, dict) else {}
+        order, widths = saved.get("order"), saved.get("widths")
+        if not (isinstance(order, list) and sorted(map(str, order)) == sorted(COLUMNS)):
+            order = list(COLUMNS)
+        widths = widths if isinstance(widths, dict) else {}
+        self.tree.column("#0", width=MARK_WIDTH, minwidth=MARK_WIDTH, stretch=False)
+        for col, (_, default) in COLUMNS.items():
+            width = widths.get(col)
+            width = width if isinstance(width, int) and 40 <= width <= 3000 else default
+            self.tree.column(col, width=width, minwidth=40, stretch=False,
+                             anchor="e" if col in ("size", "dims") else "w")
+        self.tree.configure(displaycolumns=order)
+
+    def column_order(self):
+        return list(self.tk.splitlist(self.tree.cget("displaycolumns")))
+
+    def save_columns(self):
+        save_setting("columns", {"order": self.column_order(),
+                                 "widths": {col: self.tree.column(col, "width") for col in COLUMNS}})
+
+    def update_headings(self):
+        for col, (key, _) in COLUMNS.items():
+            arrow = ""
+            if self.sort and self.sort[0] == col:
+                arrow = "  ▼" if self.sort[1] else "  ▲"
+            self.tree.heading(col, text=tr(key) + arrow, anchor="w")
+
+    def column_at(self, x):
+        number = int(self.tree.identify_column(x)[1:] or 0)
+        order = self.column_order()
+        return order[number - 1] if 0 < number <= len(order) else None
+
+    def column_edges(self):
+        """[(oszlop, bal széle, szélessége)] a látható ablakhoz képest."""
+        order = self.column_order()
+        total = self.tree.column("#0", "width") + sum(self.tree.column(c, "width") for c in order)
+        x = self.tree.column("#0", "width") - round(self.tree.xview()[0] * total)
+        edges = []
+        for col in order:
+            width = self.tree.column(col, "width")
+            edges.append((col, x, width))
+            x += width
+        return edges
+
+    def drop_position(self, x):
+        edges = self.column_edges()
+        index = sum(x > left + width / 2 for _, left, width in edges)
+        line = edges[index][1] if index < len(edges) else edges[-1][1] + edges[-1][2]
+        return index, line
+
+    def on_heading_press(self, event):
+        """Fejléc: kattintás = rendezés, húzás = áthelyezés; a határvonal húzása = szélesítés."""
+        region = self.tree.identify_region(event.x, event.y)
+        self.resizing = region == "separator"
+        self.drag = None
+        if self.resizing:
+            return None               # a szélesítést a Treeview végzi
+        column = self.column_at(event.x)
+        if column:
+            self.drag = [column, event.x, False]
+        return "break"
+
+    def on_drag(self, event):
+        if not self.drag:
+            return None
+        if abs(event.x - self.drag[1]) > 8:
+            self.drag[2] = True
+        if self.drag[2]:
+            if event.x > self.tree.winfo_width() - 20:      # a szélénél tovább görget
+                self.tree.xview_scroll(25, "units")
+            elif event.x < 20:
+                self.tree.xview_scroll(-25, "units")
+            self.tree.update_idletasks()
+            _, line = self.drop_position(event.x)
+            line = min(max(line - 1, 0), self.tree.winfo_width() - 3)
+            self.drop_line.place(x=line, y=0, relheight=1)
+            self.tree.config(cursor="fleur")
+        return "break"
+
+    def on_release(self, event):
+        if self.resizing:
+            self.resizing = False
+            self.after_idle(self.columns_resized)
+            return None
+        if not self.drag:
+            return None
+        column, _, moved = self.drag
+        self.drag = None
+        self.drop_line.place_forget()
+        self.tree.config(cursor="")
+        if moved:
+            self.move_column(column, self.drop_position(event.x)[0])
+        elif self.column_at(event.x) == column and self.tree.identify_region(event.x, event.y) == "heading":
+            self.sort_by(column)
+        return "break"
+
+    def move_column(self, column, index):
+        order = self.column_order()
+        old = order.index(column)
+        order.remove(column)
+        order.insert(index - (index > old), column)
+        self.tree.configure(displaycolumns=order)
+        self.save_columns()
+
+    def columns_resized(self):
+        self.tree.configure(displaycolumns=self.column_order())   # a vízszintes csúszka frissítése
+        self.save_columns()
+
+    def fit_column(self, column):
+        """Dupla kattintás a határvonalon: a leghosszabb tartalomhoz igazít, mint az Intéző."""
+        font = tkinter.font.nametofont("TkDefaultFont")
+        texts = [self.tree.heading(column, "text")]
+        for group in self.tree.get_children():
+            texts += [self.tree.set(row, column) for row in (group,) + self.tree.get_children(group)]
+        self.tree.column(column, width=min(max(font.measure(t) for t in texts) + 20, 3000))
+        self.columns_resized()
+
+    def sort_by(self, column):
+        """Ismételt kattintás megfordítja a sorrendet."""
+        if self.busy:
+            return
+        descending = not self.sort[1] if self.sort and self.sort[0] == column else False
+        self.sort = (column, descending)
+        self.update_headings()
+        self.refresh_keeping_highlight()
+
+    def sort_results(self):
+        """Csak a csoportok sorrendje változik, a csoporton belüli nem. A kulcs a felső (100%) fájl."""
+        if not self.sort:
+            return
+        column, descending = self.sort
+
+        def size_of(path):
+            try:
+                return os.path.getsize(path)
+            except OSError:
+                return -1
+
+        def key(entry):
+            group = entry[1]
+            first = group[0][0]
+            if column == "file":
+                return natural_key(os.path.basename(first))
+            if column == "folder":
+                return natural_key(os.path.dirname(first))
+            if column == "size":
+                return size_of(first)
+            if column == "dims":
+                width, height = self.dimensions(first) or (0, 0)
+                return width * height, width
+            # egyezés: a felső mindig 100%, ezért a csoport legjobb további egyezése számít
+            return max(score for _, score in group[1:])
+
+        self.results.sort(key=key, reverse=descending)
+
+    def dimensions(self, path):
+        if path not in self.dims:
+            self.dims[path] = dimensions_of(path)
+        return self.dims[path]
+
+    def refresh_keeping_highlight(self):
+        """Újrarajzolás úgy, hogy a kék kijelölés ugyanazokon a sorokon maradjon."""
+        def identity(item):
+            parent = self.tree.parent(item)
+            return self.row_groups.get(parent or item), self.paths.get(item)
+
+        selected = {identity(i) for i in self.tree.selection()}
+        focus = identity(self.tree.focus()) if self.tree.focus() else None
+        self.refresh()
+        rows = [r for g in self.tree.get_children() for r in (g,) + self.tree.get_children(g)]
+        again = [r for r in rows if identity(r) in selected]
+        if again:
+            current = next((r for r in again if identity(r) == focus), again[0])
+            self.tree.focus(current)
+            self.tree.selection_set(again)
+            self.tree.see(current)
+
     # --- kiemelés és jelölés ---
+    def highlight_all(self, event=None):
+        """Ctrl+A: minden fájlsor kék kijelölése; a jelölőkörök nem változnak."""
+        if event is not None and event.widget in (self.folders, str(self.folders)):
+            return None               # a mappalistában nem a találatokat jelöli ki
+        rows = self.file_rows()
+        if rows:
+            if self.tree.focus() not in rows:
+                self.tree.focus(rows[0])
+            self.anchor = rows[0]
+            self.tree.selection_set(rows)
+            self.tree.focus_set()
+        return "break"
+
     def file_rows(self):
         return [i for group in self.tree.get_children() for i in self.tree.get_children(group)]
 
@@ -2823,6 +3098,8 @@ class App(tk.Tk):
         return "break"
 
     def on_shift_click(self, event):
+        if self.tree.identify_region(event.x, event.y) in ("heading", "separator"):
+            return self.on_heading_press(event)
         item = self.tree.identify_row(event.y)
         if item not in self.paths:
             return None
@@ -2831,6 +3108,9 @@ class App(tk.Tk):
         return "break"
 
     def on_click(self, event, ctrl=False):
+        if self.tree.identify_region(event.x, event.y) in ("heading", "separator"):
+            return self.on_heading_press(event)
+        self.drag, self.resizing = None, False
         item = self.tree.identify_row(event.y)
         if not item and self.tree.identify_region(event.x, event.y) == "nothing":
             self.tree.focus_set()
@@ -2849,6 +3129,14 @@ class App(tk.Tk):
         return "break"
 
     def on_double(self, event):
+        region = self.tree.identify_region(event.x, event.y)
+        if region == "separator":
+            column = self.column_at(event.x)
+            if column:
+                self.fit_column(column)
+            return "break"
+        if region == "heading":
+            return self.on_heading_press(event)      # gyors második kattintás is rendez
         item = self.tree.identify_row(event.y)
         if item not in self.paths:
             return None
@@ -2942,7 +3230,8 @@ class App(tk.Tk):
         self.run_worker(lambda: find_duplicates(results, similar, progress, self.cancel), done)
 
     def unmark(self):
-        """Jelölések megszüntetése: a kiemelteknél, kiemelés nélkül mindenhol. Mindig rákérdez."""
+        """Jelölések megszüntetése: Mind / Csak a kékkel kijelöltek / Mégse.
+        "Ne kérdezzen" mellett: a kijelölteknél, kijelölés nélkül mindenhol."""
         if self.busy:
             return
         if not self.marked:
@@ -2952,12 +3241,17 @@ class App(tk.Tk):
         for item in self.tree.selection():
             for row in ([item] if item in self.paths else self.tree.get_children(item)):
                 highlighted.add(self.paths[row])
-        targets = self.marked & highlighted if highlighted else set(self.marked)
+        selected = self.marked & highlighted
+        if self.v_noask.get():
+            choice = "sel" if highlighted else "all"
+        else:
+            choice = self.choose(tr("unmark_title"), tr("unmark_ask", n=len(selected), total=len(self.marked)),
+                                 [(tr("unmark_btn_all"), "all"), (tr("unmark_btn_sel"), "sel")])
+        if choice is None:
+            return
+        targets = set(self.marked) if choice == "all" else selected
         if not targets:
             messagebox.showinfo(tr("unmark_title"), tr("unmark_none_sel"))
-            return
-        text = tr("unmark_sel" if highlighted else "unmark_all", n=len(targets), total=len(self.marked))
-        if not self.confirmed("unmark_title", text):
             return
         self.marked -= targets
         if not self.marked:
@@ -3074,7 +3368,18 @@ class App(tk.Tk):
             self.set_status("took", summary=summary, t=span(time.monotonic() - estimator.begin),
                             cached=stats.get("cached", 0))
 
-        self.run_worker(lambda: scan(folders, opts, progress, self.cancel, stats), done)
+        def job():
+            outcome = scan(folders, opts, progress, self.cancel, stats)
+            paths = list(dict.fromkeys(p for _, g in outcome[0] for p, _ in g))
+            dims = {}
+            for i, path in enumerate(paths, 1):
+                check(self.cancel)
+                progress(tr("p_info"), i, len(paths))
+                dims[path] = dimensions_of(path)
+            self.dims = dims
+            return outcome
+
+        self.run_worker(job, done)
 
     def two_files(self):
         if self.busy:
@@ -3126,18 +3431,26 @@ class App(tk.Tk):
     def refresh(self):
         self.tree.delete(*self.tree.get_children())
         self.paths.clear()
+        self.row_groups = {}     # fejléc-elem -> a csoport azonosítója (rendezés után is ugyanaz)
         self.anchor = None
         self.clear_preview()
+        self.sort_results()
         for n, (kind, group) in enumerate(self.results, 1):
-            parent = self.tree.insert("", "end", text=tr("group", n=n, kind=tr(kind), count=len(group)), open=True)
+            title = tr("group", n=n, kind=tr(kind), count=len(group))
+            parent = self.tree.insert("", "end", open=True)
+            self.tree.set(parent, "file", title)
+            self.row_groups[parent] = id(group)
             for path, score in group:
                 try:
                     size = human(os.path.getsize(path))
                 except OSError:
                     size = "?"
                 shown = f"{score:.0f}%" if score == 100 else f"{min(score, 99.9):.1f}%"
-                item = self.tree.insert(parent, "end", text=os.path.basename(path),
-                                        values=(shown, size, os.path.dirname(path)))
+                dims = self.dimensions(path)
+                image = os.path.splitext(path)[1].lower() in IMAGE_EXT
+                pixels = f"{dims[0]} × {dims[1]}" if dims else "?" if image else ""
+                item = self.tree.insert(parent, "end", values=(os.path.basename(path), shown, size,
+                                                               pixels, os.path.dirname(path)))
                 self.paths[item] = path
         self.update_marks()
 
