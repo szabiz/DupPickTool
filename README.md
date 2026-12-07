@@ -109,4 +109,4 @@ to be distributed under any license).
 ![](DupPickTool_2.jpg)
 
 
-![](DupPickTool_4.jpg)
+![](DupPickTool_5.jpg)
