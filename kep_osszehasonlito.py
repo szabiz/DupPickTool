@@ -110,7 +110,7 @@ TEXT = {   # kulcs: (angol, magyar)
     "col_dims": ("Dimensions", "Képméret"),
     "p_info": ("Reading picture dimensions", "Képméretek beolvasása"),
     "prev_first": ("First item of group", "Csoport első eleme"),
-    "prev_sel": ("Highlighted file", "Kijelölt fájl"),
+    "prev_sel": ("Compared file", "Összehasonlított fájl"),
     "ready": ("Add a folder or files, then start the search.", "Adj hozzá mappát vagy fájlokat, majd indítsd a keresést."),
     "stopped": ("Stopped.", "Leállítva."),
     "error_status": ("Error: {e}", "Hiba: {e}"),
@@ -323,6 +323,7 @@ is compared with the first item of its group. Differing areas are red.
 Small camera movement, tilt and zoom are compensated automatically.
 Objects that really moved stay red. Drag the divider to enlarge previews.
 Landscape pictures are shown one above the other, portrait ones side by side.
+If you highlight the first item, the next one of the group is shown second.
 
 FULL SCREEN
 Press "Full screen": the reference (first item of the group) stays on
@@ -466,6 +467,7 @@ kép a csoportja első elemével lesz összevetve. Az eltérés piros.
 A kis kameramozgást, döntést és nagyítást a program kiegyenlíti.
 A valóban elmozdult tárgyak pirosak. Az elválasztó húzásával nagyítható.
 A fekvő képek egymás alatt, az álló képek egymás mellett jelennek meg.
+Ha az első elemet emeled ki, másodikként a csoport következő eleme látszik.
 
 TELJES KÉPERNYŐ
 Nyomd meg a "Teljes képernyő" gombot: bal oldalon a referencia (a csoport
@@ -3547,10 +3549,10 @@ class App(tk.Tk):
         item = self.current()
         if item is None:
             return
-        if item in self.paths:
-            group = self.tree.get_children(self.tree.parent(item))
-        else:                       # csoportfejléc: az első két elemet mutatjuk
-            group = self.tree.get_children(item)
+        group = self.tree.get_children(self.tree.parent(item) if item in self.paths else item)
+        # fent mindig a csoport első eleme áll; csoportfejlécnél és az első elem
+        # kiemelésekor alul a második jelenik meg, hogy ne legyen kétszer ugyanaz a kép
+        if item not in self.paths or item == group[0]:
             item = group[1]
         width, height, side_by_side = self.preview_area(self.paths[item])
         for slot, row in enumerate((group[0], item)):
